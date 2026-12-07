@@ -1,0 +1,125 @@
+{{- define "wikipathways.env" -}}
+- name: DB_HOST
+  value: {{ .Values.wikipathways.dbHost | quote }}
+- name: DB_PORT
+  value: {{ .Values.wikipathways.dbPort | quote }}
+- name: DB_NAME
+  valueFrom:
+    secretKeyRef: {name: {{ .Values.wikipathways.dbSecret }}, key: POSTGRES_DB}
+- name: DB_USER
+  valueFrom:
+    secretKeyRef: {name: {{ .Values.wikipathways.dbSecret }}, key: POSTGRES_USER}
+- name: DB_PASSWORD
+  valueFrom:
+    secretKeyRef: {name: {{ .Values.wikipathways.dbSecret }}, key: POSTGRES_PASSWORD}
+- name: RABBITMQ_URL
+  value: {{ .Values.wikipathways.rabbitmqUrl | quote }}
+- name: HARVEST_QUEUE
+  value: {{ .Values.wikipathways.queue | quote }}
+- name: WIKIPATHWAYS_BASE_URL
+  value: {{ .Values.wikipathways.sourceBaseUrl | quote }}
+- name: HARVEST_MAX_FILE_BYTES
+  value: {{ "{{workflow.parameters.maxFileBytes}}" | quote }}
+- name: HARVEST_MAX_TOTAL_BYTES
+  value: {{ "{{workflow.parameters.maxTotalBytes}}" | quote }}
+- name: S3_ENDPOINT_URL
+  value: {{ .Values.wikipathways.s3Endpoint | quote }}
+- name: S3_BUCKET
+  value: {{ .Values.wikipathways.s3Bucket | quote }}
+- name: S3_UPLOAD_PREFIX
+  value: {{ .Values.wikipathways.s3Prefix | quote }}
+- name: AWS_DEFAULT_REGION
+  value: eu-central-1
+- name: AWS_ACCESS_KEY_ID
+  valueFrom:
+    secretKeyRef: {name: {{ .Values.wikipathways.s3Secret }}, key: rootUser}
+- name: AWS_SECRET_ACCESS_KEY
+  valueFrom:
+    secretKeyRef: {name: {{ .Values.wikipathways.s3Secret }}, key: rootPassword}
+- name: CRAWLER_RUN_NAME
+  value: {{ "{{workflow.name}}" | quote }}
+- name: CRAWLER_RUN_NAMESPACE
+  value: {{ "{{workflow.namespace}}" | quote }}
+- name: MANAGEMENT_BACKEND_URL
+  valueFrom:
+    secretKeyRef: {name: {{ .Values.wikipathways.managementSecret }}, key: MANAGEMENT_BACKEND_URL, optional: true}
+- name: MANAGEMENT_API_KEY
+  valueFrom:
+    secretKeyRef: {name: {{ .Values.wikipathways.managementSecret }}, key: MANAGEMENT_API_KEY, optional: true}
+{{- end -}}
+
+{{- if and .Values.types.templates.enabled .Values.wikipathways.enabled }}
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: crawler-wikipathways
+  labels:
+    app.kubernetes.io/managed-by: Helm
+    environment: {{ .Values.environment }}
+    template-version: "1.0.0"
+spec:
+  serviceAccountName: argo-workflow
+  imagePullSecrets:
+    - name: ghcr-login-secret
+  entrypoint: main
+  activeDeadlineSeconds: {{ .Values.wikipathways.activeDeadlineSeconds }}
+  arguments:
+    parameters:
+      - name: action
+        value: plan
+        enum: [plan, run, resume]
+      - name: runId
+        value: ""
+      - name: maxFileBytes
+        value: {{ .Values.wikipathways.maxFileBytes | quote }}
+      - name: maxTotalBytes
+        value: {{ .Values.wikipathways.maxTotalBytes | quote }}
+  templates:
+    - name: main
+      steps:
+        - - name: initialize-catalog
+            template: initialize
+        - - name: plan
+            template: plan
+            when: {{ "'{{workflow.parameters.action}}' == 'plan'" | quote }}
+          - name: download
+            template: download
+            when: {{ "'{{workflow.parameters.action}}' != 'plan'" | quote }}
+    - name: initialize
+      container:
+        image: {{ required "wikipathways.crawlerImage must pin the reviewed image" .Values.wikipathways.crawlerImage | quote }}
+        command: [python, -m, src.harvest]
+        args: [init-db]
+        env:
+          {{- include "wikipathways.env" . | nindent 10 }}
+    - name: plan
+      container:
+        image: {{ .Values.wikipathways.crawlerImage | quote }}
+        command: [python, -m, src.harvest]
+        args: [plan]
+        env:
+          {{- include "wikipathways.env" . | nindent 10 }}
+    - name: download
+      container:
+        image: {{ .Values.wikipathways.crawlerImage | quote }}
+        command: [python, -m, src.harvest]
+        args:
+          - {{ "{{workflow.parameters.action}}" | quote }}
+          - --run-id
+          - {{ "{{workflow.parameters.runId}}" | quote }}
+        env:
+          {{- include "wikipathways.env" . | nindent 10 }}
+        resources:
+          requests: {cpu: 100m, memory: 128Mi}
+          limits: {cpu: "1", memory: 512Mi}
+      sidecars:
+        - name: harvest-worker
+          image: {{ required "wikipathways.downloaderImage must pin the reviewed image" .Values.wikipathways.downloaderImage | quote }}
+          command: [python, -m, src.harvest]
+          args: [worker]
+          env:
+            {{- include "wikipathways.env" . | nindent 12 }}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "1", memory: 512Mi}
+{{- end }}

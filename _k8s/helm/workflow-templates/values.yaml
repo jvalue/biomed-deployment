@@ -5,3 +5,24 @@ types:
   # Enable or disable deployment of WorkflowTemplates
   templates:
     enabled: true
+
+# Opt in after publishing the reviewed crawler/downloader images. Existing
+# templates and their pinned images remain untouched when this is disabled.
+wikipathways:
+  enabled: false
+  crawlerImage: ""
+  downloaderImage: ""
+  sourceBaseUrl: https://data.wikipathways.org/current
+  maxFileBytes: "1048576"
+  maxTotalBytes: "20971520"
+  activeDeadlineSeconds: 3600
+  rabbitmqUrl: amqp://guest:guest@rabbitmq.argo-managed-crawler.svc.cluster.local:5672/
+  queue: harvest-downloads.v1
+  dbHost: crawler-db.argo-managed-crawler.svc.cluster.local
+  dbPort: "5436"
+  dbSecret: crawler-db-credentials
+  s3Endpoint: http://minio.biomed.svc.cluster.local:9000
+  s3Bucket: biomed-data
+  s3Prefix: harvest
+  s3Secret: minio
+  managementSecret: crawler-management-auth
