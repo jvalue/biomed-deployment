@@ -26,3 +26,9 @@ wikipathways:
   s3Prefix: harvest
   s3Secret: minio
   managementSecret: crawler-management-auth
+  # Opt in separately and select one organism when submitting the workflow.
+  gmtImport:
+    enabled: false
+    dbHost: xml-db.argo-managed-crawler.svc.cluster.local
+    dbPort: "5432"
+    dbSecret: xml-db-credentials

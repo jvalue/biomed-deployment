@@ -22,6 +22,20 @@
   value: {{ "{{workflow.parameters.maxFileBytes}}" | quote }}
 - name: HARVEST_MAX_TOTAL_BYTES
   value: {{ "{{workflow.parameters.maxTotalBytes}}" | quote }}
+{{ include "wikipathways.s3Env" . }}
+- name: CRAWLER_RUN_NAME
+  value: {{ "{{workflow.name}}" | quote }}
+- name: CRAWLER_RUN_NAMESPACE
+  value: {{ "{{workflow.namespace}}" | quote }}
+- name: MANAGEMENT_BACKEND_URL
+  valueFrom:
+    secretKeyRef: {name: {{ .Values.wikipathways.managementSecret }}, key: MANAGEMENT_BACKEND_URL, optional: true}
+- name: MANAGEMENT_API_KEY
+  valueFrom:
+    secretKeyRef: {name: {{ .Values.wikipathways.managementSecret }}, key: MANAGEMENT_API_KEY, optional: true}
+{{- end -}}
+
+{{- define "wikipathways.s3Env" -}}
 - name: S3_ENDPOINT_URL
   value: {{ .Values.wikipathways.s3Endpoint | quote }}
 - name: S3_BUCKET
@@ -36,16 +50,6 @@
 - name: AWS_SECRET_ACCESS_KEY
   valueFrom:
     secretKeyRef: {name: {{ .Values.wikipathways.s3Secret }}, key: rootPassword}
-- name: CRAWLER_RUN_NAME
-  value: {{ "{{workflow.name}}" | quote }}
-- name: CRAWLER_RUN_NAMESPACE
-  value: {{ "{{workflow.namespace}}" | quote }}
-- name: MANAGEMENT_BACKEND_URL
-  valueFrom:
-    secretKeyRef: {name: {{ .Values.wikipathways.managementSecret }}, key: MANAGEMENT_BACKEND_URL, optional: true}
-- name: MANAGEMENT_API_KEY
-  valueFrom:
-    secretKeyRef: {name: {{ .Values.wikipathways.managementSecret }}, key: MANAGEMENT_API_KEY, optional: true}
 {{- end -}}
 
 {{- if and .Values.types.templates.enabled .Values.wikipathways.enabled }}
@@ -74,6 +78,10 @@ spec:
         value: {{ .Values.wikipathways.maxFileBytes | quote }}
       - name: maxTotalBytes
         value: {{ .Values.wikipathways.maxTotalBytes | quote }}
+      {{- if .Values.wikipathways.gmtImport.enabled }}
+      - name: importOrganism
+        value: ""
+      {{- end }}
   templates:
     - name: main
       steps:
@@ -85,6 +93,15 @@ spec:
           - name: download
             template: download
             when: {{ "'{{workflow.parameters.action}}' != 'plan'" | quote }}
+        {{- if .Values.wikipathways.gmtImport.enabled }}
+        - - name: import-gmt
+            template: import-gmt
+            when: {{ "{{=workflow.parameters.action != 'plan' && workflow.parameters.importOrganism != ''}}" | quote }}
+            arguments:
+              parameters:
+                - name: manifestRef
+                  value: {{ "{{steps.download.outputs.parameters.manifestRef}}" | quote }}
+        {{- end }}
     - name: initialize
       container:
         image: {{ required "wikipathways.crawlerImage must pin the reviewed image" .Values.wikipathways.crawlerImage | quote }}
@@ -107,11 +124,23 @@ spec:
           - {{ "{{workflow.parameters.action}}" | quote }}
           - --run-id
           - {{ "{{workflow.parameters.runId}}" | quote }}
+          {{- if .Values.wikipathways.gmtImport.enabled }}
+          - --manifest-ref-output
+          - /tmp/wikipathways-manifest.json
+          {{- end }}
         env:
           {{- include "wikipathways.env" . | nindent 10 }}
         resources:
           requests: {cpu: 100m, memory: 128Mi}
           limits: {cpu: "1", memory: 512Mi}
+      {{- if .Values.wikipathways.gmtImport.enabled }}
+      outputs:
+        parameters:
+          - name: manifestRef
+            valueFrom:
+              path: /tmp/wikipathways-manifest.json
+              default: "{}"
+      {{- end }}
       sidecars:
         - name: harvest-worker
           image: {{ required "wikipathways.downloaderImage must pin the reviewed image" .Values.wikipathways.downloaderImage | quote }}
@@ -122,4 +151,36 @@ spec:
           resources:
             requests: {cpu: 100m, memory: 128Mi}
             limits: {cpu: "1", memory: 512Mi}
+    {{- if .Values.wikipathways.gmtImport.enabled }}
+    - name: import-gmt
+      inputs:
+        parameters:
+          - name: manifestRef
+      container:
+        image: {{ .Values.wikipathways.crawlerImage | quote }}
+        command: [python, -m, crawler_common.wikipathways.ingest]
+        args:
+          - --manifest-ref
+          - {{ "{{inputs.parameters.manifestRef}}" | quote }}
+          - --organism
+          - {{ "{{workflow.parameters.importOrganism}}" | quote }}
+        env:
+          {{- include "wikipathways.s3Env" . | nindent 10 }}
+          - name: DB_HOST
+            value: {{ .Values.wikipathways.gmtImport.dbHost | quote }}
+          - name: DB_PORT
+            value: {{ .Values.wikipathways.gmtImport.dbPort | quote }}
+          - name: DB_USER
+            valueFrom:
+              secretKeyRef: {name: {{ .Values.wikipathways.gmtImport.dbSecret }}, key: POSTGRES_USER}
+          - name: DB_PASSWORD
+            valueFrom:
+              secretKeyRef: {name: {{ .Values.wikipathways.gmtImport.dbSecret }}, key: POSTGRES_PASSWORD}
+          - name: DB_NAME
+            valueFrom:
+              secretKeyRef: {name: {{ .Values.wikipathways.gmtImport.dbSecret }}, key: POSTGRES_DB}
+        resources:
+          requests: {cpu: 100m, memory: 128Mi}
+          limits: {cpu: "1", memory: 512Mi}
+    {{- end }}
 {{- end }}

@@ -1,56 +1,35 @@
-# WikiPathways workflow (opt-in, dev)
+# WikiPathways Workflow
 
-The `crawler-wikipathways` template is disabled by default. Enabling it adds one
-new template; existing templates and pinned images are unchanged. No CronWorkflow
-is created. This integration targets dev only.
+`crawler-wikipathways` is an opt-in Dev workflow that downloads WikiPathways releases to S3 and can import GMT data for one organism into PostgreSQL.
 
-After the reviewed application changes have been signed, published, and assigned
-immutable image tags or digests, set these Helm values in the dev configuration:
+## Setup
+
+Enable the workflow in the Dev Helm values and replace `REVIEWED_COMMIT` with the published image tag. This example also enables GMT import. Use a crawler image with the GMT importer and a GraphQL image with the `wikiPathways` field.
 
 ```yaml
 wikipathways:
   enabled: true
   crawlerImage: ghcr.io/jvalue/crawler-general:REVIEWED_COMMIT
   downloaderImage: ghcr.io/jvalue/downloader-general:REVIEWED_COMMIT
+  gmtImport:
+    enabled: true
 ```
 
-`REVIEWED_COMMIT` is a placeholder to replace with the published signed commit's
-image tag. Neither field has a default image, so enabling without specifying
-them fails during Helm rendering. Do not use unpublished worktree commit IDs.
+The workflow uses the `argo-workflow` service account and an existing S3 bucket. Configure endpoints and secrets in [values.yaml](values.yaml).
 
-The template uses the existing `argo-workflow` service account and database,
-MinIO and registry secrets. Endpoints and secret names are configurable under
-`wikipathways` in `values.yaml`; defaults match the existing crawler namespace.
-The management secret is optional for local checks. The S3 bucket must exist.
+The importer defaults to `xml-db` and `xml-db-credentials`. The import role creates the `wikipathways` schema and tables and writes snapshots. The GraphQL role reads those tables.
 
-Available workflow parameters:
+## Run in Argo
 
-| Parameter | Default | Meaning |
-| --- | --- | --- |
-| `action` | `plan` | `plan`, `run`, or `resume` |
-| `runId` | empty | Existing catalog run UUID; empty `run` creates a new plan |
-| `maxFileBytes` | `1048576` | Per-file cap for new plans |
-| `maxTotalBytes` | `20971520` | Selected-content cap for new plans |
+1. Submit the workflow with `action=plan` and review the file list and sizes. The default limits are 1 MiB per file and 20 MiB per run.
+2. Submit `action=run` with the plan's `runId`. Set `importOrganism` to an organism such as `Homo sapiens` to import its completed GMT. Leave the field blank for a download-only run.
+3. Use `action=resume` with the same `runId` to retry a failed or timed-out harvest. The run keeps its original limits and completed files.
 
-The first step explicitly initializes the additive harvest catalog. The planning
-action lists files and sizes in the workflow logs without downloading payloads.
-Copy its run UUID into a `run` invocation to execute that snapshot. Existing
-plans keep their stored limits when resumed. `completed_with_skips` in the
-manifest indicates a bounded subset, not a complete mirror.
+## Validate
 
-During execution the coordinator publishes jobs to `harvest-downloads.v1` and
-waits for terminal results. A worker sidecar processes that queue and is stopped
-with the workflow pod. The existing `download-urls` consumers remain separate.
-The workflow has a configurable overall deadline (one hour by default); a timed
-out run can be resumed after its leases expire. Successful files remain stored.
-
-Rollback consists of returning to the previous pinned images/template or
-disabling this new template and stopping its active workflows. Keep the additive
-catalog tables and S3 objects; no destructive rollback migration is required.
-
-Local rendering (does not deploy):
+Pass your Dev values file to Helm from the repository root.
 
 ```sh
-helm lint _k8s/helm/workflow-templates
-helm template local _k8s/helm/workflow-templates --set wikipathways.enabled=true --set wikipathways.crawlerImage=biomed-wikipathways-crawler:local --set wikipathways.downloaderImage=biomed-wikipathways-downloader:local
+helm lint _k8s/helm/workflow-templates --strict -f dev-values.yaml
+helm template local _k8s/helm/workflow-templates -f dev-values.yaml --show-only templates/wikipathways.yaml
 ```
