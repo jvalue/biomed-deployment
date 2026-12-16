@@ -17,6 +17,8 @@ wikipathways:
 
 The workflow uses the `argo-workflow` service account and an existing S3 bucket. Configure endpoints and secrets in [values.yaml](values.yaml).
 
+For downloads, create the `rabbitmq-credentials` Secret in the workflow namespace with the AMQP URL under `RABBITMQ_URL`. Set `wikipathways.rabbitmqSecret` to use a different Secret.
+
 The importer defaults to `xml-db` and `xml-db-credentials`. The import role creates the `wikipathways` schema and tables and writes snapshots. The GraphQL role reads those tables.
 
 ## Run in Argo

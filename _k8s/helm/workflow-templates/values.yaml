@@ -16,7 +16,7 @@ wikipathways:
   maxFileBytes: "1048576"
   maxTotalBytes: "20971520"
   activeDeadlineSeconds: 3600
-  rabbitmqUrl: ""
+  rabbitmqSecret: rabbitmq-credentials
   queue: harvest-downloads.v1
   dbHost: crawler-db.argo-managed-crawler.svc.cluster.local
   dbPort: "5436"

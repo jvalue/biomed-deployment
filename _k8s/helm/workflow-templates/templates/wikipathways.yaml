@@ -12,8 +12,6 @@
 - name: DB_PASSWORD
   valueFrom:
     secretKeyRef: {name: {{ .Values.wikipathways.dbSecret }}, key: POSTGRES_PASSWORD}
-- name: RABBITMQ_URL
-  value: {{ required "Set wikipathways.rabbitmqUrl outside the chart" .Values.wikipathways.rabbitmqUrl | quote }}
 - name: HARVEST_QUEUE
   value: {{ .Values.wikipathways.queue | quote }}
 - name: WIKIPATHWAYS_BASE_URL
@@ -33,6 +31,15 @@
 - name: MANAGEMENT_API_KEY
   valueFrom:
     secretKeyRef: {name: {{ .Values.wikipathways.managementSecret }}, key: MANAGEMENT_API_KEY, optional: true}
+{{- end -}}
+
+{{- define "wikipathways.downloadEnv" -}}
+{{ include "wikipathways.env" . }}
+- name: RABBITMQ_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ required "Set wikipathways.rabbitmqSecret" .Values.wikipathways.rabbitmqSecret | quote }}
+      key: RABBITMQ_URL
 {{- end -}}
 
 {{- define "wikipathways.s3Env" -}}
@@ -129,7 +136,7 @@ spec:
           - /tmp/wikipathways-manifest.json
           {{- end }}
         env:
-          {{- include "wikipathways.env" . | nindent 10 }}
+          {{- include "wikipathways.downloadEnv" . | nindent 10 }}
         resources:
           requests: {cpu: 100m, memory: 128Mi}
           limits: {cpu: "1", memory: 512Mi}
@@ -147,7 +154,7 @@ spec:
           command: [python, -m, src.harvest]
           args: [worker]
           env:
-            {{- include "wikipathways.env" . | nindent 12 }}
+            {{- include "wikipathways.downloadEnv" . | nindent 12 }}
           resources:
             requests: {cpu: 100m, memory: 128Mi}
             limits: {cpu: "1", memory: 512Mi}
